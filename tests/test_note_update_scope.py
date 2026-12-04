@@ -83,13 +83,13 @@ class PipelineScopeTests(unittest.TestCase):
                     with patch.object(sys,'argv',['test','--config',str(path),'--note-type','EXCRETION_ELIMINATION','--model','new-model',*args]),patch.dict(os.environ,{'PGPASSWORD':''}):
                         modules[n].main()
                 # Preview does not create persistent tables or call the model, even on first run.
-                with patch.object(modules[43],'call_ollama',side_effect=AssertionError('dry run')):
+                with patch.object(modules[43],'call_llm',side_effect=AssertionError('dry run')):
                     run(43,'--dry-run')
                 with conn.cursor() as cur:
                     cur.execute('SELECT to_regclass(%s)',(f'{schema}.state',));self.assertIsNone(cur.fetchone()[0])
                 conn.commit()
                 # Failure stays pending and prevents publication; old documents are never sent.
-                with patch.object(modules[43],'call_ollama',side_effect=ValueError('test failure')) as call:
+                with patch.object(modules[43],'call_llm',side_effect=ValueError('test failure')) as call:
                     run(43,'--max-retries','0');self.assertEqual(call.call_count,1)
                 with self.assertRaises(RuntimeError):run(44)
                 # Partial publication must not acknowledge a failed pair.
@@ -98,10 +98,10 @@ class PipelineScopeTests(unittest.TestCase):
                     cur.execute(f"SELECT pending FROM {schema}.state WHERE package_insert_no='changed'")
                     self.assertTrue(cur.fetchone()[0])
                 conn.commit()
-                with patch.object(modules[43],'call_ollama',return_value=('{"facts":[]}',{})) as call:
+                with patch.object(modules[43],'call_llm',return_value=('{"facts":[]}',{})) as call:
                     run(43);self.assertEqual(call.call_count,1)
                 # Success is cached before publication; date scope is still pending.
-                with patch.object(modules[43],'call_ollama',side_effect=AssertionError('cache hit')):run(43)
+                with patch.object(modules[43],'call_llm',side_effect=AssertionError('cache hit')):run(43)
                 run(44,'--dry-run')
                 with conn.cursor() as cur:
                     cur.execute(f"SELECT pending FROM {schema}.state WHERE package_insert_no='changed'")
@@ -113,7 +113,7 @@ class PipelineScopeTests(unittest.TestCase):
                     self.assertEqual(cur.fetchall(),[('old','old-model')])
                 conn.commit()
                 # New model AND prompt cannot reopen unchanged documents after publication.
-                with patch.object(modules[43],'call_ollama',side_effect=AssertionError('unchanged document')):
+                with patch.object(modules[43],'call_llm',side_effect=AssertionError('unchanged document')):
                     run(43,'--model','third-model','--prompt-version','new-prompt')
                 # Removed chapter: no candidates, but changed document must remove old publication.
                 with conn.cursor() as cur:

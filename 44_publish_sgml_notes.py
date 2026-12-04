@@ -44,7 +44,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--definitions", help="note definition JSON")
     parser.add_argument("--package-insert-no", help="指定添付文書だけを公開")
     parser.add_argument("--note-type", help="指定テーマだけを公開")
-    parser.add_argument("--model", help="公開対象Ollamaモデルを一時的に上書き")
+    parser.add_argument("--model", help="公開対象LLMモデルを一時的に上書き")
     parser.add_argument(
         "--fallback-model",
         action="append",
@@ -122,7 +122,7 @@ def main() -> None:
     fact_table = checked_table_name(config.get("temp_sgml_note_fact_table", "public.temp_sgml_note_fact"), "temp_sgml_note_fact_table")
     note_table = checked_table_name(config.get("sgml_note_table", "public.sgml_note"), "sgml_note_table")
     model = args.model or config_with_global_fallback(
-        config, "note_ollama_model", "ollama_model", "gpt-oss:20b"
+        config, "note_llm_model", "llm_model", "gpt-oss:20b"
     )
     models = list(dict.fromkeys([model, *args.fallback_model]))
     prompt_version = args.prompt_version or config.get("note_prompt_version", "sgml-note-v4")

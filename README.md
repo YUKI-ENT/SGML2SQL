@@ -56,7 +56,9 @@
 6. **`config.json`の作成編集**
    - 添付の`config.json.sample`を`config.json`としてコピーし、編集します。
    - ` "db": {"host": "localhost" `、`user`、`password`、`DI_folder`あたりを環境に合わせて書き換えてください。
-   - `ollama_url`、`ollama_model`、`ollama_timeout`、`gpu_cooling_wait`はLLM処理の共通設定です。`note_ollama_*`又は`women_ollama_*`が未指定の場合、41～44系及び31～35系は対応する共通設定を使用します。待機時間は`note_llm_wait`又は`women_llm_wait`があればそれを優先し、未指定なら`gpu_cooling_wait`を使用します。
+   - LLMの共通設定は `llm_url`、`llm_model`、`llm_api_key_env`、`llm_timeout`、`llm_wait`、`llm_max_retries` です。時間は秒単位です。注意事項だけ別モデルを使う場合は、例えば `"note_llm_model": "claude-haiku-4.5-bedrock"` を追加します。妊婦・授乳婦系は `women_llm_model` で同様に指定できます。ほかの共通設定も同じ接頭辞で上書きできます。
+   - `llm_no_thinking_models` に列挙したモデルには、LiteLLM経由の抽出時に `reasoning_effort: none` を送ります。
+   - LiteLLMには `https://ai-server:4001/v1/chat/completions` と登録モデル名を指定します。実行環境の `LITELLM_API_KEY` に有効なキーを設定してください。`llm_api_key_env` はその環境変数名です。Ollamaに直接接続する場合は従来どおり `/api/generate` のURLを指定できます。
    - 設定の優先順位は、コマンドライン指定、機能別設定、共通設定、コード既定値の順です。41のブロック最大長は`note_max_block_length`が未指定なら`chunk_length`を使用します。意味ブロック方式では重複チャンクを作らないため、`chunk_overlap`は41系及びwomen系では使用しません。
 7. **21_sgml2rawdata.pyの実行**
    - SGMLファイルからSQLサーバーにXMLデータをアップロードします。
@@ -107,7 +109,7 @@
       ```bash
       python3 42_build_sgml_note_candidates.py
       ```
-    - 候補をOllamaで抽出します。成功結果は入力ハッシュ、定義版、プロンプト版、モデル名でキャッシュされます。
+    - 候補をLLMで抽出します。成功結果は入力ハッシュ、定義版、プロンプト版、モデル名でキャッシュされます。
       ```bash
       python3 43_extract_sgml_notes.py
       ```

@@ -17,7 +17,7 @@ from typing import List, Optional
 import psycopg2
 import psycopg2.extras
 
-from _sgml_note_common import call_ollama, checked_table_name, config_with_global_fallback, json_from_model_text, load_config, sha256_text, table_base
+from _sgml_note_common import call_llm, checked_table_name, config_with_global_fallback, json_from_model_text, load_config, sha256_text, table_base
 from _sgml_women_common import CLASSIFICATION_META, LLM_DEFINITION_VERSION, validate_llm_response
 
 
@@ -147,25 +147,27 @@ def main() -> None:
     run_table = checked_table_name(config.get("temp_sgml_women_run_table", "public.temp_sgml_women_run"), "temp_sgml_women_run_table")
     fact_table = checked_table_name(config.get("temp_sgml_women_fact_table", "public.temp_sgml_women_fact"), "temp_sgml_women_fact_table")
     model = args.model or config_with_global_fallback(
-        config, "women_ollama_model", "ollama_model", "gpt-oss:20b"
+        config, "women_llm_model", "llm_model", "gpt-oss:20b"
     )
     url = config_with_global_fallback(
         config,
-        "women_ollama_url",
-        "ollama_url",
+        "women_llm_url",
+        "llm_url",
         "http://localhost:11434/api/generate",
     )
+    disable_thinking = model in config.get("llm_no_thinking_models", [])
+    api_key_env = config_with_global_fallback(config, "women_llm_api_key_env", "llm_api_key_env", "LITELLM_API_KEY")
     timeout = int(
-        config_with_global_fallback(config, "women_ollama_timeout", "ollama_timeout", 600)
+        config_with_global_fallback(config, "women_llm_timeout", "llm_timeout", 600)
     )
     prompt_version = args.prompt_version or config.get("women_prompt_version", "sgml-women-v1")
-    max_retries = args.max_retries if args.max_retries is not None else int(config.get("women_llm_max_retries", 2))
+    max_retries = args.max_retries if args.max_retries is not None else int(config_with_global_fallback(config, "women_llm_max_retries", "llm_max_retries", 2))
     wait_seconds = (
         args.wait_seconds
         if args.wait_seconds is not None
         else float(
             config_with_global_fallback(
-                config, "women_llm_wait", "gpu_cooling_wait", 0
+                config, "women_llm_wait", "llm_wait", 0
             )
         )
     )
@@ -282,7 +284,7 @@ def main() -> None:
                 attempts += 1
                 log.info("LLM送信 package=%s population=%s hash=%s attempt=%s/%s", candidate["package_insert_no"], candidate["population_type"], analysis_hash[:12], attempt, max_retries + 1)
                 try:
-                    raw_response, _outer = call_ollama(url, model, prompt, timeout)
+                    raw_response, _outer = call_llm(url, model, prompt, timeout, api_key_env, disable_thinking=disable_thinking)
                     parsed = json_from_model_text(raw_response)
                     valid, validation_errors = validate_llm_response(parsed, candidate)
                     response_at = datetime.now(timezone.utc)

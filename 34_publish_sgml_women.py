@@ -110,7 +110,7 @@ def main() -> None:
     statement_table = checked_table_name(config.get("sgml_women_statement_table", "public.sgml_women_statement"), "sgml_women_statement_table")
     summary_table = checked_table_name(config.get("sgml_women_summary_table", "public.sgml_women_summary"), "sgml_women_summary_table")
     model = args.model or config_with_global_fallback(
-        config, "women_ollama_model", "ollama_model", "gpt-oss:20b"
+        config, "women_llm_model", "llm_model", "gpt-oss:20b"
     )
     models = list(dict.fromkeys([model, *args.fallback_model]))
     prompt_version = args.prompt_version or config.get("women_prompt_version", "sgml-women-v1")

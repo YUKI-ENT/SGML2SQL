@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""候補ブロックをテーマ別にOllamaへ送り、検証済み一時ファクトを作る。"""
+"""候補ブロックをテーマ別にLLMへ送り、検証済み一時ファクトを作る。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from _sgml_note_update_scope import prepare_scope, scope_filter
 
 from _sgml_note_common import (
     build_prompt,
-    call_ollama,
+    call_llm,
     checked_table_name,
     config_with_global_fallback,
     json_from_model_text,
@@ -54,7 +54,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--package-insert-no", help="指定添付文書だけを処理")
     parser.add_argument("--note-type", help="指定テーマだけを処理")
     parser.add_argument("--limit", type=int, help="今回新規にLLMへ送る候補数の上限")
-    parser.add_argument("--model", help="Ollamaモデルを一時的に上書き")
+    parser.add_argument("--model", help="LLMモデルを一時的に上書き")
     parser.add_argument("--prompt-version", help="プロンプト版を一時的に上書き")
     parser.add_argument("--wait-seconds", type=float, help="LLM呼出し後の待機秒数")
     parser.add_argument("--max-retries", type=int, help="通信・JSON不正時の再試行回数")
@@ -169,16 +169,18 @@ def main() -> None:
         "temp_sgml_note_fact_table",
     )
     model = args.model or config_with_global_fallback(
-        config, "note_ollama_model", "ollama_model", "gpt-oss:20b"
+        config, "note_llm_model", "llm_model", "gpt-oss:20b"
     )
     url = config_with_global_fallback(
         config,
-        "note_ollama_url",
-        "ollama_url",
+        "note_llm_url",
+        "llm_url",
         "http://localhost:11434/api/generate",
     )
+    disable_thinking = model in config.get("llm_no_thinking_models", [])
+    api_key_env = config_with_global_fallback(config, "note_llm_api_key_env", "llm_api_key_env", "LITELLM_API_KEY")
     timeout = int(
-        config_with_global_fallback(config, "note_ollama_timeout", "ollama_timeout", 600)
+        config_with_global_fallback(config, "note_llm_timeout", "llm_timeout", 600)
     )
     prompt_version = args.prompt_version or config.get("note_prompt_version", "sgml-note-v4")
     wait_seconds = (
@@ -186,11 +188,11 @@ def main() -> None:
         if args.wait_seconds is not None
         else float(
             config_with_global_fallback(
-                config, "note_llm_wait", "gpu_cooling_wait", 0
+                config, "note_llm_wait", "llm_wait", 0
             )
         )
     )
-    max_retries = args.max_retries if args.max_retries is not None else int(config.get("note_llm_max_retries", 2))
+    max_retries = args.max_retries if args.max_retries is not None else int(config_with_global_fallback(config, "note_llm_max_retries", "llm_max_retries", 2))
     if args.limit is not None and args.limit <= 0:
         raise ValueError("limit は1以上にしてください")
     if wait_seconds < 0 or max_retries < 0:
@@ -336,7 +338,7 @@ def main() -> None:
                     attempt, max_retries + 1,
                 )
                 try:
-                    raw_response, _outer = call_ollama(url, model, prompt, timeout)
+                    raw_response, _outer = call_llm(url, model, prompt, timeout, api_key_env, disable_thinking=disable_thinking)
                     parsed_response = json_from_model_text(raw_response)
                     valid_facts, validation_errors = validate_facts(
                         parsed_response, definition, candidate["block_text"]

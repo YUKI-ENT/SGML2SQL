@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unicodedata
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -19,7 +21,15 @@ QUALIFIED_NAME_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*
 
 def load_config(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        config = json.load(f)
+    for prefix in ("", "note_", "women_"):
+        for field in ("url", "model", "timeout"):
+            old = f"{prefix}ollama_{field}"
+            if old in config:
+                config.setdefault(f"{prefix}llm_{field}", config[old])
+    if "gpu_cooling_wait" in config:
+        config.setdefault("llm_wait", config["gpu_cooling_wait"])
+    return config
 
 
 def config_with_global_fallback(
@@ -159,23 +169,46 @@ def json_from_model_text(text: str) -> dict:
     return value
 
 
-def call_ollama(url: str, model: str, prompt: str, timeout: int) -> Tuple[str, dict]:
-    payload = {
-        "model": model,
-        "prompt": prompt,
-        "stream": False,
-        "format": "json",
-        "think": False,
-        "options": {"temperature": 0},
-    }
+def call_llm(url: str, model: str, prompt: str, timeout: int, api_key_env: str = "LITELLM_API_KEY", *, disable_thinking: bool = False) -> Tuple[str, dict]:
+    headers = {"Content-Type": "application/json"}
+    chat = urllib.parse.urlsplit(url).path.rstrip("/").endswith("/chat/completions")
+    if chat:
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "temperature": 0,
+        }
+        if disable_thinking:
+            payload["reasoning_effort"] = "none"
+        if api_key_env:
+            key = os.environ.get(api_key_env)
+            if not key:
+                raise ValueError(f"LLM APIキーの環境変数 {api_key_env} が未設定です")
+            headers["Authorization"] = f"Bearer {key}"
+    else:
+        payload = {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "options": {"temperature": 0},
+        }
     request = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         outer = json.loads(response.read().decode("utf-8"))
+    if chat:
+        choices = outer.get("choices") or []
+        content = choices[0].get("message", {}).get("content") if choices else None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("LLM応答の choices[0].message.content が空です")
+        return content, outer
     generated = outer.get("response")
     if not generated and isinstance(outer.get("message"), dict):
         generated = outer["message"].get("content")

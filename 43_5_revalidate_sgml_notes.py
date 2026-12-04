@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
         "--model",
         action="append",
         default=[],
-        help="対象モデル。複数回指定可。省略時はnote_ollama_model、未指定ならollama_model",
+        help="対象モデル。複数回指定可。省略時はnote_llm_model、未指定ならllm_model",
     )
     parser.add_argument(
         "--status",
@@ -109,7 +109,7 @@ def main() -> None:
     }
     models = args.model or [
         config_with_global_fallback(
-            config, "note_ollama_model", "ollama_model", "gpt-oss:20b"
+            config, "note_llm_model", "llm_model", "gpt-oss:20b"
         )
     ]
     prompt_version = args.prompt_version or config.get("note_prompt_version", "sgml-note-v4")
