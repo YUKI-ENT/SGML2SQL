@@ -148,6 +148,7 @@
       python3 43_5_revalidate_sgml_notes.py --note-type METABOLISM_TRANSPORT --model gemma4:12b --model gemma4:31b-cloud
       python3 43_5_revalidate_sgml_notes.py --note-type METABOLISM_TRANSPORT --model gemma4:12b --model gemma4:31b-cloud --execute
       ```
+    - Excel での承認・修正から発行までの短縮コマンドは [43 の手動レビュー](#43-の手動レビュー) を参照してください。
     - 残ったreviewは2つのCSVへ出力し、ケースの`decision/reviewer/review_comment`と、採用するfactの`include`及び内容を編集できます。`--model`の記載順で参照するreview応答を優先します。
       ```bash
       python3 43_6_export_sgml_note_reviews.py --note-type METABOLISM_TRANSPORT --model gemma4:31b-cloud --model gemma4:12b --output-dir ./manual_review/metabolism
@@ -251,3 +252,19 @@ Ctrl+Zで止めたプロセスは古いコードを読み込んだままです�
 **既存環境からの移行:** 実行中の33・43が終わってから、次の21による再取込の前に、現在のrawdataに対して31・41を実行すると、旧データの比較基準を保存できます（これら2本はLLMを呼びません）。旧rawdataでは `raw_xml_path` に含まれる配布フォルダの日付を利用し、`updated_at` をダウンロード日の代わりにはしません。基準を保存せず新データへ入れ替えた場合、初回は安全のため再抽出し、既存LLMキャッシュを利用します。
 
 次回以降は、`DI_folder` を今回の配布フォルダへ変更し、21→31→32→33→34、21→41→42→43→44の順に実行します。CSVの日付は日単位なので、同日中の差し替えは日付一致だけでは検出できません。必要時は31・41の `--force`、または `sgml_use_file_list_dates: false` で再抽出できます。1か月の猶予も、それを超える公開遅延を保証するものではありません。
+
+### 43 の手動レビュー
+
+リポジトリ直下で通常どおり `python3 43_extract_sgml_notes.py` を実行します。テーマを限定するときは `--note-type METABOLISM_TRANSPORT` のように指定します。
+
+`config.json` の `note_cloud_model` に救済モデル名（例：`claude-haiku-4.5-bedrock`）を設定すると、ローカルの未処理候補を処理し、review/error のうちクラウド未処理のものを自動で救済します。現在の処理範囲で両モデルとも未解決のケースだけをテーマ別に CSV 出力します。既に救済済みなら保存済みの結果を使います。
+
+`note_cloud_model` が空または未設定の場合は単一モデル処理です。`--model`、`--source-model`、`--run-status`、`--force`、`--limit`、`--single-stage` を指定した場合も単一段階の実行になります。
+
+端末に表示された **判定表** と **修正表** を Excel で開いてください。判定表は1候補1行、修正表は同じ候補でも fact ごとに複数行あります。各回のファイルは別フォルダに保存します。
+
+- 採用する場合は判定表の decision を APPROVE にして reviewer を記入し、修正表で同じ analysis_hash の採用行を include=TRUE にします。evidence_text は原文から転記します。
+- 除外する場合は判定表に EXCLUDE、reviewer、review_comment（理由）を記入します。
+- Excel では「データ → テキストまたは CSV から」で全列を文字列として読み込み、各表を「CSV UTF-8（コンマ区切り）」で元の名前に保存します。
+
+編集後は端末に出た **検証・取込・発行用の1行をそのままコピー**してください。全件を検証し、取込に成功すると発行に進みます。保留や検証エラーがあれば CSV を修正して同じコマンドを再実行できます。

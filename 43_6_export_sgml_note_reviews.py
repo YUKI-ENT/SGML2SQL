@@ -16,7 +16,10 @@ from typing import Dict, List
 import psycopg2
 import psycopg2.extras
 
+from _sgml_note_update_scope import prepare_scope, scope_filter
 from _sgml_note_common import (
+    load_definitions,
+    select_definitions,
     checked_table_name,
     json_from_model_text,
     load_config,
@@ -68,6 +71,7 @@ FACT_FIELDS = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="sgml_noteの未解決候補をCSV出力")
     parser.add_argument("--config", default="config.json")
+    parser.add_argument("--definitions", help="note definition JSON")
     parser.add_argument("--note-type", required=True)
     parser.add_argument(
         "--model",
@@ -75,6 +79,7 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="未解決判定に使うモデル。記載順にraw_responseを優先。複数回指定可",
     )
+    parser.add_argument("--after-rescue", action="store_true", help="43の更新対象内で指定全モデルがreview/errorの候補のみ出力")
     parser.add_argument("--prompt-version")
     parser.add_argument("--package-insert-no")
     parser.add_argument("--output-dir", required=True)
@@ -136,6 +141,12 @@ def main() -> None:
         params.append(args.package_insert_no)
     conn = psycopg2.connect(**config["db"])
     try:
+        if args.after_rescue:
+            defs = select_definitions(load_definitions(args.definitions or config.get(
+                "sgml_note_definitions", "sgml_note_definitions.json")), args.note_type)
+            prepare_scope(conn, config, [args.note_type], args.package_insert_no, dry_run=True)
+            where.extend([scope_filter("c"), "c.definition_version=ANY(%s)"])
+            params.append([item["definition_version"] for item in defs])
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
                 f"""SELECT DISTINCT ON (c.content_hash, c.note_type, c.definition_version)
@@ -172,9 +183,16 @@ def main() -> None:
 
         case_rows: List[dict] = []
         fact_rows: List[dict] = []
+        awaiting_cloud = 0
         for candidate in candidates:
             model_runs = runs_by_hash.get(candidate["analysis_hash"], {})
             if any(run["status"] == "success" for run in model_runs.values()):
+                continue
+            if args.after_rescue and any(
+                model_runs.get(name, {}).get("status") not in {"review", "error"} for name in models
+            ):
+                if models[0] not in model_runs and any(name in model_runs for name in models[1:]):
+                    awaiting_cloud += 1
                 continue
             source = next(
                 (
@@ -248,6 +266,13 @@ def main() -> None:
             if args.limit is not None and len(case_rows) >= args.limit:
                 break
 
+        if args.after_rescue:
+            log.info("クラウド救済後の手動レビュー=%s件（fact行=%s）", len(case_rows), len(fact_rows))
+            if awaiting_cloud:
+                log.warning("クラウド %s の実行記録がない未解決候補=%s件。前回のモデル名を確認してください。", models[0], awaiting_cloud)
+            if not case_rows:
+                log.info("編集するCSVはありません")
+                return
         output_dir.mkdir(parents=True, exist_ok=True)
         write_csv(cases_path, CASE_FIELDS, case_rows)
         write_csv(facts_path, FACT_FIELDS, fact_rows)

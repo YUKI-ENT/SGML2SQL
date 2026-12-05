@@ -9,6 +9,11 @@ import argparse
 import json
 import logging
 import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from uuid import uuid4
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -61,7 +66,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-status",
         choices=["incomplete", "new", "review", "error"],
-        default="incomplete",
+        default=None,
         help=(
             "処理対象。incomplete=success以外（従来動作）、new=未処理のみ、"
             "review=要確認のみ、error=エラーのみ"
@@ -79,6 +84,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--force", action="store_true", help="文書更新日と成功キャッシュを無視して再実行")
     parser.add_argument("--dry-run", action="store_true", help="更新対象と送信予定件数のみ表示（DB変更・LLM送信なし）")
+    parser.add_argument("--single-stage", action="store_true", help="クラウド救済とCSV出力を省略")
     return parser.parse_args()
 
 
@@ -147,9 +153,7 @@ def create_tables(conn, run_table: str, fact_table: str) -> None:
     conn.commit()
 
 
-def main() -> None:
-    args = parse_args()
-    config = load_config(args.config)
+def extract(args: argparse.Namespace, config: dict) -> None:
     if os.environ.get("PGPASSWORD"):
         config["db"]["password"] = os.environ["PGPASSWORD"]
     definitions_path = args.definitions or config.get("sgml_note_definitions", "sgml_note_definitions.json")
@@ -471,6 +475,68 @@ def main() -> None:
         )
     finally:
         conn.close()
+
+
+def export_reviews(args, config, local_model, cloud_model):
+    definitions = args.definitions or config.get("sgml_note_definitions", "sgml_note_definitions.json")
+    themes = select_definitions(load_definitions(definitions), args.note_type)
+    common = ["--config", args.config, "--definitions", definitions]
+    scope = ["--prompt-version", args.prompt_version or config.get("note_prompt_version", "sgml-note-v4")]
+    if args.package_insert_no:
+        scope.extend(["--package-insert-no", args.package_insert_no])
+    scripts = Path(__file__).resolve().parent
+    batch = Path("manual_review").resolve() / f"review-{uuid4().hex}"
+    for theme in themes:
+        name = theme["note_type"]
+        folder = batch / name
+        selected = [*common, *scope, "--note-type", name]
+        subprocess.run([sys.executable, str(scripts / "43_6_export_sgml_note_reviews.py"),
+                        *selected, "--model", cloud_model, "--model", local_model,
+                        "--after-rescue", "--output-dir", str(folder)], check=True)
+        publish = [sys.executable, str(scripts / "44_publish_sgml_notes.py"), *selected,
+                   "--model", "human-review", "--fallback-model", local_model,
+                   "--fallback-model", cloud_model]
+        cases = folder / "sgml_note_review_cases.csv"
+        facts = folder / "sgml_note_review_facts.csv"
+        if cases.exists():
+            log.info("[%s] Excelで開く判定表: %s", name, cases)
+            log.info("採用は decision=APPROVE と reviewer、除外は EXCLUDE と reviewer・review_comment を入力してください。")
+            log.info("Excelで開く修正表: %s", facts)
+            log.info("同じ analysis_hash の採用行を include=TRUE にし、必要な値を修正してください。")
+            log.info("両表は全列を文字列として読み込み、それぞれ元の名前で CSV UTF-8（コンマ区切り）に保存してください。")
+            apply = [sys.executable, str(scripts / "43_7_import_sgml_note_reviews.py"),
+                     *common, "--cases", str(cases), "--facts", str(facts), "--require-complete", "--execute"]
+            log.info("編集後、同じディレクトリで次の1行を実行すると検証・取込・発行します。\n%s && %s",
+                     shlex.join(apply), shlex.join(publish))
+        else:
+            log.info("[%s] 編集対象は0件です。発行するには次の1行を実行してください。\n%s",
+                     name, shlex.join(publish))
+
+
+def main() -> None:
+    args = parse_args()
+    config = load_config(args.config)
+    cloud = config.get("note_cloud_model")
+    # Explicit single-model operations retain their original scope and call limits.
+    if (not cloud or args.single_stage or args.source_model or args.source_status
+            or args.model or args.run_status or args.force or args.limit is not None):
+        args.run_status = args.run_status or "incomplete"
+        extract(args, config)
+        return
+    local = config_with_global_fallback(config, "note_llm_model", "llm_model", "gpt-oss:20b")
+    if local == cloud:
+        raise ValueError("ローカルモデルと note_cloud_model には異なるモデル名を設定してください")
+    args.run_status = "new"
+    log.info("ローカル抽出 model=%s", local)
+    extract(args, config)
+    rescue = argparse.Namespace(**vars(args))
+    rescue.model, rescue.source_model, rescue.source_status = cloud, local, ["review", "error"]
+    log.info("クラウド救済 model=%s", cloud)
+    extract(rescue, config)
+    if args.dry_run:
+        log.info("dry-run の救済件数は現在DBにある結果に基づきます。")
+        return
+    export_reviews(args, config, local, cloud)
 
 
 if __name__ == "__main__":

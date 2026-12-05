@@ -39,13 +39,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--definitions", help="note definition JSON")
     parser.add_argument("--cases", required=True)
     parser.add_argument("--facts", required=True)
+    parser.add_argument("--require-complete", action="store_true", help="保留行があれば取込を中止")
     parser.add_argument("--execute", action="store_true")
     return parser.parse_args()
 
 
 def read_csv(path: Path) -> List[dict]:
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
-        return [dict(row) for row in csv.DictReader(stream)]
+    for encoding in ("utf-8-sig", "cp932"):
+        try:
+            with path.open("r", encoding=encoding, newline="") as stream:
+                return list(csv.DictReader(stream))
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"{path}: CSVをUTF-8で保存し直してください")
 
 
 def included(value: str) -> bool:
@@ -295,6 +301,8 @@ def main() -> None:
                 }
             )
 
+        if args.require_complete and len(prepared) < len(case_rows) and not errors:
+            raise ValueError("判定表に保留行があります。全件をAPPROVEまたはEXCLUDEにして同じコマンドを再実行してください")
         if errors:
             for error in errors[:100]:
                 log.error(error)

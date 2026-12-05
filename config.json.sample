@@ -16,6 +16,7 @@
   "llm_wait": 15,
   "sgml_note_definitions": "sgml_note_definitions.json",
   "note_baseline_download_date": null,
+  "note_cloud_model": "claude-haiku-4.5-bedrock",
   "note_prompt_version": "sgml-note-v4",
   "note_llm_wait": 0,
   "llm_max_retries": 2,
